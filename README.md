@@ -92,3 +92,8 @@ Built by [Mr-CodeOrbitDev](https://github.com/Mr-CodeOrbitDev).
 - Smart skill picking: with many skills on, the 3 most relevant are sent for each question
 - `web_fetch` tool so the AI can read web pages, Stop button, Mistral provider
 - Models that reject tools are remembered, so no wasted requests
+
+## What's new in 1.3
+- Multiple chat sessions (switch, create, delete from the Chat header)
+- Live streaming replies with a Stop button
+- MCP connector: add remote HTTPS MCP servers; their tools become available to the AI. Every MCP call asks for approval

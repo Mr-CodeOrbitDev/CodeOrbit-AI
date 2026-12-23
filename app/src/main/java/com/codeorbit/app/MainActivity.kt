@@ -67,7 +67,21 @@ fun Chat(vm: ChatViewModel) {
     var input by remember { mutableStateOf("") }
     val list = rememberLazyListState()
     LaunchedEffect(vm.msgs.size) { if (vm.msgs.isNotEmpty()) list.animateScrollToItem(vm.msgs.lastIndex) }
+    var menu by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                TextButton({ menu = true }) { Text(vm.sessions.firstOrNull { it.first == vm.cur }?.second ?: "Chat", fontFamily = mono, maxLines = 1) }
+                DropdownMenu(menu, { menu = false }) {
+                    vm.sessions.forEach { (id, t) ->
+                        DropdownMenuItem({ Text(t, maxLines = 1) }, { vm.openChat(id); menu = false },
+                            trailingIcon = { IconButton({ vm.deleteChat(id) }) { Icon(Icons.Filled.Delete, "Delete chat") } })
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton({ vm.newChat() }) { Icon(Icons.Filled.Add, "New chat") }
+        }
         if (vm.msgs.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center) {
             Logo(96, false)
             Text("Welcome to CodeOrbit", fontFamily = mono, fontSize = 20.sp)
@@ -80,6 +94,9 @@ fun Chat(vm: ChatViewModel) {
                     SelectionContainer { Text(m.text + if (m.via.isNotEmpty()) "\n\n· via ${m.via}" else "", fontFamily = mono, fontSize = 14.sp, color = if (m.role == "user") accent else Color.Unspecified) }
                 }
             }
+        }
+        if (vm.live.isNotEmpty()) Row(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+            Text("●", fontFamily = mono, modifier = Modifier.width(22.dp)); Text(vm.live, fontFamily = mono, fontSize = 14.sp)
         }
         if (vm.busy) Row(verticalAlignment = Alignment.CenterVertically) { Logo(32, true); Text(" Thinking...", fontFamily = mono, fontSize = 13.sp, color = Color.Gray) }
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -112,6 +129,7 @@ fun Memory(vm: ChatViewModel) {
 @Composable
 fun Connect(vm: ChatViewModel) {
     var tok by remember { mutableStateOf(vm.ghToken) }
+    var mu by remember { mutableStateOf("") }; var mt by remember { mutableStateOf("") }
     val uri = LocalUriHandler.current
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { vm.setFolder(it) }
     Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -126,6 +144,16 @@ fun Connect(vm: ChatViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Button({ pick.launch(null) }) { Text(if (vm.folder.isEmpty()) "Choose folder" else "Change folder") }
             Spacer(Modifier.width(12.dp)); Switch(vm.folderOn, { vm.toggleFolder() }, enabled = vm.folder.isNotEmpty())
+        }
+        Text("MCP servers (remote, https)", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(mu, { mu = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Server URL") })
+        OutlinedTextField(mt, { mt = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Token (optional)") }, visualTransformation = PasswordVisualTransformation())
+        Button({ vm.addMcp(mu, mt); mu = ""; mt = "" }, enabled = mu.startsWith("https://")) { Text("Add server") }
+        vm.mcp.forEach { s ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(s.on, { vm.toggleMcp(s) }); Spacer(Modifier.width(8.dp)); Text(s.name, Modifier.weight(1f))
+                IconButton({ vm.removeMcp(s) }) { Icon(Icons.Filled.Delete, "Remove") }
+            }
         }
         Text("Models without tool support still chat normally, but cannot use connectors.", color = Color.Gray, fontSize = 12.sp)
     }

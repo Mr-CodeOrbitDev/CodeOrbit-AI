@@ -8,3 +8,6 @@
 
 ## 1.2.0
 - Zip skill import, smart skill selection, web_fetch, Stop button, Mistral.
+
+## 1.3.0
+- Chat sessions, streaming replies, remote MCP servers.

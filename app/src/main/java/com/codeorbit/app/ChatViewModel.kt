@@ -16,13 +16,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx = app
     private val prefs = app.getSharedPreferences("orbit", 0)
     val keys = mutableStateMapOf<String, String>().apply { Api.providers.forEach { put(it.id, prefs.getString("key_${it.id}", "")!!) } }
-    var msgs by mutableStateOf(load("msgs") { Msg(it.getString("a"), it.getString("b")) }); private set
+    var cur by mutableStateOf(prefs.getString("cur", "main")!!); private set
+    var sessions by mutableStateOf(load("sessions") { it.getString("id") to it.getString("t") }.ifEmpty { listOf("main" to "New chat") }); private set
+    var msgs by mutableStateOf(loadMsgs(cur)); private set
     var skills by mutableStateOf(load("skills") { Skill(it.getString("a"), it.getString("b"), it.getBoolean("on")) }); private set
     var memory by mutableStateOf(prefs.getString("memory", "")!!); private set
     var ghToken by mutableStateOf(prefs.getString("gh", "")!!); private set
     var ghOn by mutableStateOf(prefs.getBoolean("ghOn", false)); private set
     var folder by mutableStateOf(prefs.getString("folder", "")!!); private set
     var folderOn by mutableStateOf(prefs.getBoolean("folderOn", false)); private set
+    var mcp by mutableStateOf(load("mcp") { McpCfg(it.getString("n"), it.getString("u"), it.getString("t"), it.getBoolean("on")) }); private set
+    var live by mutableStateOf(""); private set
     var busy by mutableStateOf(false); private set
     var notice by mutableStateOf(""); private set
     var ask by mutableStateOf<String?>(null); private set
@@ -32,9 +36,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val a = JSONArray(prefs.getString(name, "[]")); return (0 until a.length()).map { map(a.getJSONObject(it)) }
     }
     private fun save() {
+        val sj = JSONArray(); sessions.forEach { sj.put(JSONObject().put("id", it.first).put("t", it.second)) }
+        val mj = JSONArray(); mcp.forEach { mj.put(JSONObject().put("n", it.name).put("u", it.url).put("t", it.token).put("on", it.on)) }
         val m = JSONArray(); msgs.takeLast(100).forEach { m.put(JSONObject().put("a", it.role).put("b", it.text)) }
         val s = JSONArray(); skills.forEach { s.put(JSONObject().put("a", it.name).put("b", it.body).put("on", it.on)) }
-        prefs.edit().putString("msgs", m.toString()).putString("skills", s.toString()).putString("memory", memory)
+        prefs.edit().putString(if (cur == "main") "msgs" else "s_$cur", m.toString()).putString("cur", cur).putString("sessions", sj.toString()).putString("mcp", mj.toString()).putString("skills", s.toString()).putString("memory", memory)
             .putString("gh", ghToken).putBoolean("ghOn", ghOn).putString("folder", folder).putBoolean("folderOn", folderOn)
             .also { e -> keys.forEach { (k, v) -> e.putString("key_$k", v) } }.apply()
     }
@@ -48,6 +54,30 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleFolder() { folderOn = !folderOn; save() }
     fun toggle(s: Skill) { skills = skills.map { if (it == s) s.copy(on = !s.on) else it }; save() }
     fun remove(s: Skill) { skills = skills - s; save() }
+    private fun loadMsgs(id: String) = load(if (id == "main") "msgs" else "s_$id") { Msg(it.getString("a"), it.getString("b")) }
+    fun newChat() {
+        if (busy || msgs.isEmpty()) return
+        save(); cur = java.util.UUID.randomUUID().toString().take(8)
+        sessions = listOf(cur to "New chat") + sessions; msgs = emptyList(); save()
+    }
+    fun openChat(id: String) { if (busy || id == cur) return; save(); cur = id; msgs = loadMsgs(id); save() }
+    fun deleteChat(id: String) {
+        if (busy) return
+        prefs.edit().remove(if (id == "main") "msgs" else "s_$id").apply()
+        sessions = sessions.filter { it.first != id }.ifEmpty { listOf(java.util.UUID.randomUUID().toString().take(8) to "New chat") }
+        if (id == cur) { cur = sessions.first().first; msgs = loadMsgs(cur) }
+        save()
+    }
+    fun addMcp(url: String, token: String) {
+        val u = url.trim(); if (!u.startsWith("https://")) return
+        mcp = mcp + McpCfg(Uri.parse(u).host ?: u, u, token.trim()); save()
+    }
+    fun toggleMcp(s: McpCfg) { mcp = mcp.map { if (it == s) s.copy(on = !s.on) else it }; save() }
+    fun removeMcp(s: McpCfg) { mcp = mcp - s; mcpCache.remove(s.url); save() }
+    private val mcpCache = mutableMapOf<String, List<Tool>>()
+    private fun mcpTools(): List<Tool> = mcp.filter { it.on }.flatMap { s ->
+        mcpCache[s.url] ?: runCatching { McpServer(s.url, s.token).tools() }.onSuccess { mcpCache[s.url] = it }.getOrDefault(emptyList())
+    }
     fun answer(ok: Boolean) { gate?.complete(ok) }
 
     private fun readCapped(i: java.io.InputStream): String {
@@ -91,7 +121,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var job: Job? = null
-    fun stop() { job?.cancel(); gate?.complete(false); busy = false }
+    fun stop() { job?.cancel(); gate?.complete(false); busy = false; live = "" }
 
     private suspend fun approve(desc: String): Boolean {
         val d = CompletableDeferred<Boolean>(); gate = d; ask = desc
@@ -147,14 +177,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             "/help" -> { msgs = msgs + Msg("assistant", "Commands: /clear, /help\nMemory: notes the AI always sees.\nConnectors: let the AI read and write GitHub or a folder. Writes ask for your approval."); return }
         }
         msgs = msgs + Msg("user", q); busy = true
+        sessions = sessions.map { if (it.first == cur && it.second == "New chat") it.first to q.take(28) else it }
         val hist = msgs; val k = keys.toMap(); val tl = tools()
         val system = "You are CodeOrbit, a careful coding assistant. Be concise. Use tools only when needed." +
             (if (memory.isNotBlank()) "\n\n# Memory\n$memory" else "") +
             pickSkills(q).joinToString("") { "\n\n## Skill: ${it.name}\n${it.body}" }.take(24000)
         job = viewModelScope.launch {
-            val r = runCatching { withContext(Dispatchers.IO) { Api.chat(k, hist, system, tl) { d -> runBlocking { approve(d) } } } }
+            val r = runCatching { withContext(Dispatchers.IO) { Api.chat(k, hist, system, tl + mcpTools(), { d -> runBlocking { approve(d) } }, { live = it }) } }
                 .getOrElse { Msg("error", it.message ?: "No connection. Try again.") }
             if (!isActive) return@launch
+            live = ""
             msgs = msgs + r; busy = false; save()
         }
     }

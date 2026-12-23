@@ -71,7 +71,7 @@ fun Chat(vm: ChatViewModel) {
         if (vm.msgs.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center) {
             Logo(96, false)
             Text("Welcome to CodeOrbit", fontFamily = mono, fontSize = 20.sp)
-            Text("\nTips\n› /help shows commands\n› Add keys in Settings (auto-switch on limits)\n› Connect GitHub or a folder in Connect\n› Keep notes in Memory", fontFamily = mono, fontSize = 13.sp, color = Color.Gray)
+            Text("\nTips\n› /help shows commands\n› Add keys in Settings (auto-switch on limits)\n› Connect GitHub or a folder in Connect\n› Keep notes in Memory\n› Import skills as a .zip in Skills", fontFamily = mono, fontSize = 13.sp, color = Color.Gray)
         } else LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             items(vm.msgs, key = { it.id }) { m ->
                 val (mark, col) = when (m.role) { "user" -> "›" to accent; "error" -> "!" to MaterialTheme.colorScheme.error; else -> "●" to Color(0xFFE8E3DD) }
@@ -84,17 +84,18 @@ fun Chat(vm: ChatViewModel) {
         if (vm.busy) Row(verticalAlignment = Alignment.CenterVertically) { Logo(32, true); Text(" Thinking...", fontFamily = mono, fontSize = 13.sp, color = Color.Gray) }
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("› Ask anything or type /help", fontFamily = mono) }, maxLines = 5, textStyle = androidx.compose.ui.text.TextStyle(fontFamily = mono))
-            IconButton({ vm.send(input); input = "" }, enabled = !vm.busy && input.isNotBlank()) { Icon(Icons.Filled.PlayArrow, "Send", tint = accent) }
+            if (vm.busy) IconButton({ vm.stop() }) { Icon(Icons.Filled.Close, "Stop", tint = accent) }
+            else IconButton({ vm.send(input); input = "" }, enabled = input.isNotBlank()) { Icon(Icons.Filled.PlayArrow, "Send", tint = accent) }
         }
     }
 }
 
 @Composable
 fun Skills(vm: ChatViewModel) {
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::import) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.import(it) }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ pick.launch(arrayOf("*/*")) }) { Text("Import skill file") }
-        Text(vm.notice.ifEmpty { "Import .md or .txt files. Enabled skills guide every reply." })
+        Button({ pick.launch(arrayOf("*/*")) }) { Text("Import skills (.zip, .md, .txt)") }
+        Text(vm.notice.ifEmpty { "Import a .zip pack or single files. With more than 3 skills on, CodeOrbit picks the 3 most relevant for each question." })
         LazyColumn { items(vm.skills) { s -> ListItem({ Text(s.name) }, leadingContent = { Switch(s.on, { vm.toggle(s) }) }, trailingContent = { IconButton({ vm.remove(s) }) { Icon(Icons.Filled.Delete, "Delete") } }) } }
     }
 }

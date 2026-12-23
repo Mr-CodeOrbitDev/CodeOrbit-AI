@@ -83,6 +83,12 @@ MIT. See [LICENSE](LICENSE).
 Built by [Mr-CodeOrbitDev](https://github.com/Mr-CodeOrbitDev).
 
 ## What's new in 1.1
-- Four free providers (OpenRouter, Groq, Google Gemini, Cerebras) with direct key links and automatic switching when a limit is reached
+- Five free providers (OpenRouter, Groq, Google Gemini, Cerebras, Mistral) with direct key links and automatic switching when a limit is reached
 - Terminal-style design, `/help` and `/clear` commands, Memory page
 - Connectors: GitHub (list, read, commit files) and a phone folder (list, read, write). Every write needs your approval
+
+## What's new in 1.2
+- Import skills directly as a `.zip` pack (or several files at once)
+- Smart skill picking: with many skills on, the 3 most relevant are sent for each question
+- `web_fetch` tool so the AI can read web pages, Stop button, Mistral provider
+- Models that reject tools are remembered, so no wasted requests

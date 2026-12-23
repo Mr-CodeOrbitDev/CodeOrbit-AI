@@ -16,11 +16,13 @@ object Api {
         Provider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "https://openrouter.ai/keys"),
         Provider("groq", "Groq", "https://api.groq.com/openai/v1", "https://console.groq.com/keys"),
         Provider("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "https://aistudio.google.com/apikey"),
-        Provider("cerebras", "Cerebras", "https://api.cerebras.ai/v1", "https://cloud.cerebras.ai")
+        Provider("cerebras", "Cerebras", "https://api.cerebras.ai/v1", "https://cloud.cerebras.ai"),
+        Provider("mistral", "Mistral", "https://api.mistral.ai/v1", "https://console.mistral.ai/api-keys")
     )
     private val picked = mutableMapOf<String, String>()
-    private val skip = Regex("whisper|embed|guard|tts|image|vision|audio|safety|aqa|veo|imagen", RegexOption.IGNORE_CASE)
-    private val like = Regex("flash|70b|gpt-oss|llama", RegexOption.IGNORE_CASE)
+    private val noTools = mutableSetOf<String>()
+    private val skip = Regex("whisper|embed|guard|tts|image|vision|audio|safety|aqa|veo|imagen|moderation|ocr", RegexOption.IGNORE_CASE)
+    private val like = Regex("flash|70b|gpt-oss|llama|mistral-(small|large)", RegexOption.IGNORE_CASE)
 
     fun http(method: String, url: String, headers: Map<String, String>, body: String? = null): String {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -53,7 +55,7 @@ object Api {
         if (ps.isEmpty()) error("Add at least one API key in Settings.")
         var last = "No connection. Try again."
         for (p in if (ps.size == 1) ps + ps else ps) {
-            try { return Msg("assistant", run(p, keys[p.id]!!, hist, system, tools, ask), p.label) }
+            try { return Msg("assistant", run(p, keys[p.id]!!, hist, system, if (p.id in noTools) emptyList() else tools, ask), p.label) }
             catch (e: ApiErr) { last = "${p.label}: ${e.message}" }
             catch (e: java.io.IOException) { last = "${p.label}: connection lost" }
         }
@@ -73,7 +75,7 @@ object Api {
             val body = JSONObject().put("model", model(p, key)).put("messages", msgs)
             if (tools.isNotEmpty()) body.put("tools", specs)
             val m = try { call(p, key, "/chat/completions", body).getJSONArray("choices").getJSONObject(0).getJSONObject("message") }
-            catch (e: ApiErr) { if (e.code == 400 && tools.isNotEmpty()) return run(p, key, hist, system, emptyList(), ask) else throw e }
+            catch (e: ApiErr) { if (e.code == 400 && tools.isNotEmpty()) { noTools += p.id; return run(p, key, hist, system, emptyList(), ask) } else throw e }
             val calls = m.optJSONArray("tool_calls")
             if (calls == null || calls.length() == 0) return m.optString("content")
             msgs.put(m)

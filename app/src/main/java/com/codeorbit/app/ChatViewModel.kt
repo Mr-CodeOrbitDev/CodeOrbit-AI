@@ -50,15 +50,48 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun remove(s: Skill) { skills = skills - s; save() }
     fun answer(ok: Boolean) { gate?.complete(ok) }
 
-    fun import(uri: Uri) {
-        runCatching {
-            val name = ctx.contentResolver.query(uri, null, null, null, null)!!.use { it.moveToFirst(); it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) }
-            require(name.endsWith(".md", true) || name.endsWith(".txt", true)) { "Choose a .md or .txt file." }
-            val body = ctx.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
-            require(body.length <= 24000) { "Skill too large (24,000 characters max)." }
-            skills = skills + Skill(name, body); save(); notice = "Imported $name"
-        }.onFailure { notice = it.message ?: "Could not read that file." }
+    private fun readCapped(i: java.io.InputStream): String {
+        val out = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192); var total = 0
+        while (total < 200_000) { val r = i.read(buf); if (r <= 0) break; out.write(buf, 0, r); total += r }
+        return out.toString("UTF-8")
     }
+
+    fun import(uris: List<Uri>) {
+        val found = mutableListOf<Skill>(); var err = ""
+        uris.forEach { uri ->
+            runCatching {
+                val name = ctx.contentResolver.query(uri, null, null, null, null)!!.use { it.moveToFirst(); it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) }
+                ctx.contentResolver.openInputStream(uri)!!.use { ins ->
+                    if (name.endsWith(".zip", true)) {
+                        val z = java.util.zip.ZipInputStream(ins); var e = z.nextEntry; var n = 0
+                        while (e != null && n++ < 300) {
+                            val en = e.name
+                            if (!e.isDirectory && !en.contains("..") && (en.endsWith(".md", true) || en.endsWith(".txt", true))) {
+                                val body = readCapped(z)
+                                if (body.isNotBlank() && body.length <= 24000) found += Skill(en, body)
+                            }
+                            e = z.nextEntry
+                        }
+                    } else {
+                        require(name.endsWith(".md", true) || name.endsWith(".txt", true)) { "Choose a .zip, .md or .txt file." }
+                        val body = readCapped(ins); require(body.length <= 24000) { "$name is too large (24,000 characters max)." }
+                        found += Skill(name, body)
+                    }
+                }
+            }.onFailure { err = it.message ?: "Could not read that file." }
+        }
+        skills = skills.filter { s -> found.none { it.name == s.name } } + found; save()
+        notice = if (found.isNotEmpty()) "Imported ${found.size} skill(s)" else err.ifEmpty { "No .md or .txt skills found." }
+    }
+
+    private fun pickSkills(q: String): List<Skill> {
+        val on = skills.filter { it.on }; if (on.size <= 3) return on
+        val words = q.lowercase().split(Regex("\\W+")).filter { it.length > 2 }.toSet()
+        return on.sortedByDescending { s -> val t = (s.name + " " + s.body.take(600)).lowercase(); words.count { it in t } }.take(3)
+    }
+
+    private var job: Job? = null
+    fun stop() { job?.cancel(); gate?.complete(false); busy = false }
 
     private suspend fun approve(desc: String): Boolean {
         val d = CompletableDeferred<Boolean>(); gate = d; ask = desc
@@ -70,6 +103,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun tools(): List<Tool> {
         val t = mutableListOf<Tool>()
+        t += Tool("web_fetch", "Fetch a web page (https only) and return its text.", listOf("url"), false) {
+            val u = it.getString("url"); require(u.startsWith("https://")) { "https only" }
+            Api.http("GET", u, mapOf("User-Agent" to "CodeOrbit")).replace(Regex("<script[\\s\\S]*?</script>|<style[\\s\\S]*?</style>|<[^>]+>"), " ")
+                .replace(Regex("\\s+"), " ").take(8000)
+        }
         if (ghOn && ghToken.isNotBlank()) {
             t += Tool("github_list_repos", "List the user's GitHub repositories.", emptyList(), false) {
                 val a = JSONArray(gh("GET", "/user/repos?per_page=50&sort=updated")); (0 until a.length()).joinToString("\n") { a.getJSONObject(it).getString("full_name") }
@@ -112,10 +150,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val hist = msgs; val k = keys.toMap(); val tl = tools()
         val system = "You are CodeOrbit, a careful coding assistant. Be concise. Use tools only when needed." +
             (if (memory.isNotBlank()) "\n\n# Memory\n$memory" else "") +
-            skills.filter { it.on }.joinToString("") { "\n\n## Skill: ${it.name}\n${it.body}" }.take(24000)
-        viewModelScope.launch {
+            pickSkills(q).joinToString("") { "\n\n## Skill: ${it.name}\n${it.body}" }.take(24000)
+        job = viewModelScope.launch {
             val r = runCatching { withContext(Dispatchers.IO) { Api.chat(k, hist, system, tl) { d -> runBlocking { approve(d) } } } }
                 .getOrElse { Msg("error", it.message ?: "No connection. Try again.") }
+            if (!isActive) return@launch
             msgs = msgs + r; busy = false; save()
         }
     }

@@ -5,3 +5,6 @@
 
 ## 1.1.0
 - Multi-provider auto-fallback, Memory, Connectors (GitHub and folder), terminal-style UI.
+
+## 1.2.0
+- Zip skill import, smart skill selection, web_fetch, Stop button, Mistral.

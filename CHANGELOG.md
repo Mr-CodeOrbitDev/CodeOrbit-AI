@@ -14,3 +14,6 @@
 
 ## 1.3.1
 - Fix build error (Memory setter name clash).
+
+## 1.4.0
+- New light-blue UI: gradient header, home screen with orb and quick actions, chat bubbles, pill input, floating navigation bar.

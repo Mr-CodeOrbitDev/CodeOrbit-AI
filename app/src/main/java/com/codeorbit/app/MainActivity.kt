@@ -27,11 +27,25 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material.icons.automirrored.filled.Send
 
-private val accent = Color(0xFFD97757)
-private val colors = darkColorScheme(primary = accent, onPrimary = Color(0xFF1A1918), secondary = Color(0xFF6FE7DD),
-    background = Color(0xFF1A1918), surface = Color(0xFF1A1918), surfaceVariant = Color(0xFF2E2B29))
+private val accent = Color(0xFF3B82F6)
+private val bg = Color(0xFFF3F6FB)
+private val navy = Color(0xFF101A3A)
+private val ink = Color(0xFF1F2937)
+private val colors = lightColorScheme(primary = accent, onPrimary = Color.White, secondary = Color(0xFF60A5FA),
+    background = bg, surface = Color.White, surfaceVariant = Color(0xFFE8EEF8))
 private val mono = FontFamily.Monospace
+private val titles = listOf("Chat", "Skills", "Memory", "Connect", "Settings")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) { super.onCreate(state); enableEdgeToEdge(); setContent { MaterialTheme(colorScheme = colors) { App() } } }
@@ -40,19 +54,21 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun App(vm: ChatViewModel = viewModel()) {
     var tab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Chat" to Icons.Filled.Home, "Skills" to Icons.Filled.Build, "Memory" to Icons.Filled.Edit,
-        "Connect" to Icons.Filled.Share, "Settings" to Icons.Filled.Settings)
+    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     vm.ask?.let { d ->
         AlertDialog({ vm.answer(false) }, title = { Text("Allow this action?") }, text = { Text(d, fontFamily = mono, fontSize = 13.sp) },
             confirmButton = { TextButton({ vm.answer(true) }) { Text("Allow") } }, dismissButton = { TextButton({ vm.answer(false) }) { Text("Deny") } })
     }
-    Scaffold(Modifier.imePadding(),
-        topBar = { TopAppBar(title = { Text("CodeOrbit", fontFamily = mono) }, navigationIcon = { Logo(40, false) }) },
-        bottomBar = { NavigationBar { tabs.forEachIndexed { i, (l, ic) -> NavigationBarItem(tab == i, { tab = i }, { Icon(ic, null) }, label = { Text(l, fontSize = 11.sp) }) } } }
-    ) { pad ->
-        Crossfade(tab, Modifier.padding(pad).fillMaxSize(), label = "tab") {
-            when (it) { 0 -> Chat(vm); 1 -> Skills(vm); 2 -> Memory(vm); 3 -> Connect(vm); else -> Settings(vm) }
+    Box(Modifier.fillMaxSize().background(bg).imePadding()) {
+        Column(Modifier.fillMaxSize()) {
+            Header(tab, vm)
+            Box(Modifier.weight(1f).padding(bottom = if (imeOpen) 0.dp else 104.dp)) {
+                Crossfade(tab, Modifier.fillMaxSize(), label = "tab") { t ->
+                    when (t) { 0 -> Chat(vm); 1 -> Skills(vm); 2 -> Memory(vm); 3 -> Connect(vm); else -> Settings(vm) }
+                }
+            }
         }
+        if (!imeOpen) NavBar(tab, { tab = it }, Modifier.align(Alignment.BottomCenter))
     }
 }
 
@@ -63,15 +79,26 @@ fun Logo(size: Int, spin: Boolean) {
 }
 
 @Composable
-fun Chat(vm: ChatViewModel) {
-    var input by remember { mutableStateOf("") }
-    val list = rememberLazyListState()
-    LaunchedEffect(vm.msgs.size) { if (vm.msgs.isNotEmpty()) list.animateScrollToItem(vm.msgs.lastIndex) }
+fun RoundIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)).clickable(onClick = onClick), Alignment.Center) { Icon(icon, null, tint = Color.White) }
+}
+
+@Composable
+fun Header(tab: Int, vm: ChatViewModel) {
     var menu by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    val hello = if (hour < 12) "Good morning" else if (hour < 17) "Good afternoon" else "Good evening"
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+        .background(Brush.verticalGradient(listOf(Color(0xFF7DB2FF), Color(0xFF4F8EF7)))).statusBarsPadding().padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(navy), Alignment.Center) { Logo(34, vm.busy) }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(if (tab == 0) hello else titles[tab], color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (tab == 0) vm.sessions.firstOrNull { it.first == vm.cur }?.second ?: "CodeOrbit" else "CodeOrbit", color = Color(0xFFE3EEFF), fontSize = 13.sp, maxLines = 1)
+        }
+        if (tab == 0) {
             Box {
-                TextButton({ menu = true }) { Text(vm.sessions.firstOrNull { it.first == vm.cur }?.second ?: "Chat", fontFamily = mono, maxLines = 1) }
+                RoundIcon(Icons.Filled.Menu) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     vm.sessions.forEach { (id, t) ->
                         DropdownMenuItem({ Text(t, maxLines = 1) }, { vm.openChat(id); menu = false },
@@ -79,30 +106,100 @@ fun Chat(vm: ChatViewModel) {
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
-            IconButton({ vm.newChat() }) { Icon(Icons.Filled.Add, "New chat") }
+            Spacer(Modifier.width(8.dp)); RoundIcon(Icons.Filled.Add) { vm.newChat() }
         }
-        if (vm.msgs.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center) {
-            Logo(96, false)
-            Text("Welcome to CodeOrbit", fontFamily = mono, fontSize = 20.sp)
-            Text("\nTips\n› /help shows commands\n› Add keys in Settings (auto-switch on limits)\n› Connect GitHub or a folder in Connect\n› Keep notes in Memory\n› Import skills as a .zip in Skills", fontFamily = mono, fontSize = 13.sp, color = Color.Gray)
-        } else LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(vm.msgs, key = { it.id }) { m ->
-                val (mark, col) = when (m.role) { "user" -> "›" to accent; "error" -> "!" to MaterialTheme.colorScheme.error; else -> "●" to Color(0xFFE8E3DD) }
-                Row(Modifier.animateItem().fillMaxWidth()) {
-                    Text(mark, color = col, fontFamily = mono, modifier = Modifier.width(22.dp))
-                    SelectionContainer { Text(m.text + if (m.via.isNotEmpty()) "\n\n· via ${m.via}" else "", fontFamily = mono, fontSize = 14.sp, color = if (m.role == "user") accent else Color.Unspecified) }
+    }
+}
+
+@Composable
+fun NavBar(tab: Int, onTab: (Int) -> Unit, modifier: Modifier) {
+    val items = listOf("Chat" to Icons.Filled.Home, "Skills" to Icons.Filled.Build, "Memory" to Icons.Filled.Edit, "Connect" to Icons.Filled.Share, "Settings" to Icons.Filled.Settings)
+    val dark = Color(0xFF0F1720)
+    Row(modifier.navigationBarsPadding().padding(16.dp).clip(CircleShape).background(dark).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        items.forEachIndexed { i, (l, ic) ->
+            val sel = tab == i
+            Row(Modifier.clip(CircleShape).background(if (sel) Color.White else Color.Transparent).clickable { onTab(i) }
+                .padding(horizontal = if (sel) 14.dp else 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(ic, l, tint = if (sel) dark else Color.White)
+                AnimatedVisibility(sel) { Text(l, Modifier.padding(start = 6.dp), color = dark, fontWeight = FontWeight.Medium) }
+            }
+        }
+    }
+}
+
+@Composable
+fun Bubble(role: String, text: String, via: String, modifier: Modifier = Modifier) {
+    if (role == "user") Box(modifier.fillMaxWidth(), Alignment.CenterEnd) {
+        Surface(shape = RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp), color = Color(0xFF4DA6FF)) {
+            SelectionContainer { Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = Color.White, fontSize = 16.sp) }
+        }
+    } else Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Box(Modifier.size(34.dp).clip(CircleShape).background(navy), Alignment.Center) { Logo(26, false) }
+        Spacer(Modifier.width(8.dp))
+        Surface(Modifier.weight(1f, false), shape = RoundedCornerShape(4.dp, 20.dp, 20.dp, 20.dp),
+            color = if (role == "error") Color(0xFFFDE8E8) else Color.White, shadowElevation = 1.dp) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                SelectionContainer { Text(text, fontSize = 16.sp, color = if (role == "error") Color(0xFF9B1C1C) else ink) }
+                if (via.isNotEmpty()) Text("via $via", fontSize = 12.sp, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun Home(vm: ChatViewModel, modifier: Modifier) {
+    val s by rememberInfiniteTransition(label = "orb").animateFloat(0.94f, 1.06f, infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "s")
+    val cards = listOf(
+        Triple("Write\ncode", Icons.Filled.Edit, "Help me write code. Ask me what I want to build."),
+        Triple("Debug\nan error", Icons.Filled.Warning, "Help me debug an error. Ask me for the error message and the code."),
+        Triple("Review\nmy code", Icons.Filled.Search, "I want a code review. Ask me to paste the code."),
+        Triple("Explain\na concept", Icons.Filled.Info, "Explain a programming concept simply. Ask me which one."))
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.height(20.dp))
+        Text("How can I help\nyou today?", fontSize = 26.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, color = ink)
+        Box(Modifier.padding(vertical = 22.dp).size(110.dp).scale(s).background(Brush.radialGradient(listOf(Color(0xFFCDE6FF), Color(0xFF3B82F6), Color(0xFF1E40AF))), CircleShape))
+        cards.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { (t, ic, p) ->
+                    Surface(Modifier.weight(1f).clickable { vm.send(p) }, shape = RoundedCornerShape(22.dp), color = Color.White, shadowElevation = 1.dp) {
+                        Column(Modifier.padding(16.dp)) {
+                            Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xFFE6F0FF)), Alignment.Center) { Icon(ic, null, tint = accent) }
+                            Spacer(Modifier.height(24.dp))
+                            Text(t, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                        }
+                    }
                 }
             }
         }
-        if (vm.live.isNotEmpty()) Row(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
-            Text("●", fontFamily = mono, modifier = Modifier.width(22.dp)); Text(vm.live, fontFamily = mono, fontSize = 14.sp)
+    }
+}
+
+@Composable
+fun Chat(vm: ChatViewModel) {
+    var input by remember { mutableStateOf("") }
+    val list = rememberLazyListState()
+    LaunchedEffect(vm.msgs.size) { if (vm.msgs.isNotEmpty()) list.animateScrollToItem(vm.msgs.lastIndex) }
+    Column(Modifier.fillMaxSize()) {
+        if (vm.msgs.isEmpty() && vm.live.isEmpty()) Home(vm, Modifier.weight(1f))
+        else LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), list, contentPadding = PaddingValues(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(vm.msgs, key = { it.id }) { m -> Bubble(m.role, m.text, m.via, Modifier.animateItem()) }
         }
-        if (vm.busy) Row(verticalAlignment = Alignment.CenterVertically) { Logo(32, true); Text(" Thinking...", fontFamily = mono, fontSize = 13.sp, color = Color.Gray) }
-        Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("› Ask anything or type /help", fontFamily = mono) }, maxLines = 5, textStyle = androidx.compose.ui.text.TextStyle(fontFamily = mono))
-            if (vm.busy) IconButton({ vm.stop() }) { Icon(Icons.Filled.Close, "Stop", tint = accent) }
-            else IconButton({ vm.send(input); input = "" }, enabled = input.isNotBlank()) { Icon(Icons.Filled.PlayArrow, "Send", tint = accent) }
+        if (vm.live.isNotEmpty()) Box(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) { Bubble("assistant", vm.live, "") }
+        if (vm.busy && vm.live.isEmpty()) Text("Thinking...", Modifier.padding(start = 58.dp, bottom = 6.dp), color = Color.Gray, fontSize = 13.sp)
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Debug error" to "Debug this error: ", "Review code" to "Review this code: ", "Write README" to "Write a README for: ", "Explain" to "Explain simply: ").forEach { (l, t) ->
+                Surface(Modifier.clickable { input = t }, shape = CircleShape, color = Color.White, shadowElevation = 1.dp) { Text(l, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), fontSize = 14.sp, color = ink) }
+            }
+        }
+        Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(32.dp), color = Color.White, shadowElevation = 3.dp) {
+            Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("Ask CodeOrbit anything") }, maxLines = 5,
+                    colors = TextFieldDefaults.colors(focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+                Box(Modifier.size(46.dp).clip(CircleShape).background(accent).clickable(enabled = vm.busy || input.isNotBlank()) {
+                    if (vm.busy) vm.stop() else { vm.send(input); input = "" }
+                }, Alignment.Center) { Icon(if (vm.busy) Icons.Filled.Close else Icons.AutoMirrored.Filled.Send, "Send", tint = Color.White) }
+            }
         }
     }
 }

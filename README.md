@@ -18,7 +18,7 @@ CodeOrbit is a chat app that runs free AI models through OpenRouter. Models appe
 - Model picker. The free model list is fetched live, so it never goes stale
 - Skill import from `.md` and `.txt` files, with on/off switch and delete
 - Chat history saved on your device
-- Terminal-style dark design with an adaptive launcher icon
+- Light blue, rounded design with a floating bottom bar and animated orb home screen
 
 ## Download
 Get the latest APK from [Releases](https://github.com/Mr-CodeOrbitDev/CodeOrbit-AI/releases/latest). Allow "Install unknown apps" on your phone, then open the file.

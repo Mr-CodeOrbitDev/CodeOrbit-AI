@@ -122,7 +122,7 @@ fun Memory(vm: ChatViewModel) {
     var t by remember { mutableStateOf(vm.memory) }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Memory: notes the AI sees in every chat (your name, stack, coding style).")
-        OutlinedTextField(t, { t = it; vm.setMemory(it) }, Modifier.fillMaxWidth().weight(1f), textStyle = androidx.compose.ui.text.TextStyle(fontFamily = mono))
+        OutlinedTextField(t, { t = it; vm.updateMemory(it) }, Modifier.fillMaxWidth().weight(1f), textStyle = androidx.compose.ui.text.TextStyle(fontFamily = mono))
     }
 }
 

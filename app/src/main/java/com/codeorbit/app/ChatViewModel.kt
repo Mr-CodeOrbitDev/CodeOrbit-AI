@@ -45,7 +45,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             .also { e -> keys.forEach { (k, v) -> e.putString("key_$k", v) } }.apply()
     }
     fun setKey(id: String, v: String) { keys[id] = v.trim(); save() }
-    fun setMemory(v: String) { memory = v; save() }
+    fun updateMemory(v: String) { memory = v; save() }
     fun setGh(t: String, on: Boolean) { ghToken = t.trim(); ghOn = on; save() }
     fun setFolder(uri: Uri?) {
         if (uri != null) { ctx.contentResolver.takePersistableUriPermission(uri, 3); folder = uri.toString() }

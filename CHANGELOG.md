@@ -11,3 +11,6 @@
 
 ## 1.3.0
 - Chat sessions, streaming replies, remote MCP servers.
+
+## 1.3.1
+- Fix build error (Memory setter name clash).

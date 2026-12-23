@@ -3,7 +3,9 @@ package com.codeorbit.app
 import android.app.Application
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import androidx.compose.runtime.*
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
@@ -11,69 +13,110 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
+    private val ctx = app
     private val prefs = app.getSharedPreferences("orbit", 0)
-    var key by mutableStateOf(prefs.getString("key", "")!!)
-        private set
-    var msgs by mutableStateOf(load("msgs") { Msg(it.getString("a"), it.getString("b")) })
-        private set
-    var skills by mutableStateOf(load("skills") { Skill(it.getString("a"), it.getString("b"), it.getBoolean("on")) })
-        private set
-    var models by mutableStateOf(listOf(Api.auto))
-        private set
-    var model by mutableStateOf(Api.auto)
-    var busy by mutableStateOf(false)
-        private set
-    var notice by mutableStateOf("")
-        private set
-
-    init {
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { Api.models() } }.onSuccess { models = it }
-        }
-    }
+    val keys = mutableStateMapOf<String, String>().apply { Api.providers.forEach { put(it.id, prefs.getString("key_${it.id}", "")!!) } }
+    var msgs by mutableStateOf(load("msgs") { Msg(it.getString("a"), it.getString("b")) }); private set
+    var skills by mutableStateOf(load("skills") { Skill(it.getString("a"), it.getString("b"), it.getBoolean("on")) }); private set
+    var memory by mutableStateOf(prefs.getString("memory", "")!!); private set
+    var ghToken by mutableStateOf(prefs.getString("gh", "")!!); private set
+    var ghOn by mutableStateOf(prefs.getBoolean("ghOn", false)); private set
+    var folder by mutableStateOf(prefs.getString("folder", "")!!); private set
+    var folderOn by mutableStateOf(prefs.getBoolean("folderOn", false)); private set
+    var busy by mutableStateOf(false); private set
+    var notice by mutableStateOf(""); private set
+    var ask by mutableStateOf<String?>(null); private set
+    private var gate: CompletableDeferred<Boolean>? = null
 
     private fun <T> load(name: String, map: (JSONObject) -> T): List<T> {
-        val a = JSONArray(prefs.getString(name, "[]"))
-        return (0 until a.length()).map { map(a.getJSONObject(it)) }
+        val a = JSONArray(prefs.getString(name, "[]")); return (0 until a.length()).map { map(a.getJSONObject(it)) }
     }
-
     private fun save() {
         val m = JSONArray(); msgs.takeLast(100).forEach { m.put(JSONObject().put("a", it.role).put("b", it.text)) }
         val s = JSONArray(); skills.forEach { s.put(JSONObject().put("a", it.name).put("b", it.body).put("on", it.on)) }
-        prefs.edit().putString("msgs", m.toString()).putString("skills", s.toString()).putString("key", key).apply()
+        prefs.edit().putString("msgs", m.toString()).putString("skills", s.toString()).putString("memory", memory)
+            .putString("gh", ghToken).putBoolean("ghOn", ghOn).putString("folder", folder).putBoolean("folderOn", folderOn)
+            .also { e -> keys.forEach { (k, v) -> e.putString("key_$k", v) } }.apply()
     }
-
-    fun updateKey(v: String) { key = v.trim(); save() }
-    fun clear() { msgs = emptyList(); save() }
+    fun setKey(id: String, v: String) { keys[id] = v.trim(); save() }
+    fun setMemory(v: String) { memory = v; save() }
+    fun setGh(t: String, on: Boolean) { ghToken = t.trim(); ghOn = on; save() }
+    fun setFolder(uri: Uri?) {
+        if (uri != null) { ctx.contentResolver.takePersistableUriPermission(uri, 3); folder = uri.toString() }
+        folderOn = folder.isNotEmpty(); save()
+    }
+    fun toggleFolder() { folderOn = !folderOn; save() }
     fun toggle(s: Skill) { skills = skills.map { if (it == s) s.copy(on = !s.on) else it }; save() }
     fun remove(s: Skill) { skills = skills - s; save() }
+    fun answer(ok: Boolean) { gate?.complete(ok) }
 
     fun import(uri: Uri) {
-        val cr = getApplication<Application>().contentResolver
         runCatching {
-            val name = cr.query(uri, null, null, null, null)!!.use {
-                it.moveToFirst(); it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
-            }
+            val name = ctx.contentResolver.query(uri, null, null, null, null)!!.use { it.moveToFirst(); it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) }
             require(name.endsWith(".md", true) || name.endsWith(".txt", true)) { "Choose a .md or .txt file." }
-            val body = cr.openInputStream(uri)!!.bufferedReader().use { it.readText() }
-            require(body.length <= 24000) { "Skill is too large (24,000 characters max)." }
-            skills = skills + Skill(name, body); save()
-            notice = "Imported $name"
+            val body = ctx.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+            require(body.length <= 24000) { "Skill too large (24,000 characters max)." }
+            skills = skills + Skill(name, body); save(); notice = "Imported $name"
         }.onFailure { notice = it.message ?: "Could not read that file." }
     }
 
+    private suspend fun approve(desc: String): Boolean {
+        val d = CompletableDeferred<Boolean>(); gate = d; ask = desc
+        return d.await().also { ask = null }
+    }
+
+    private fun gh(method: String, path: String, body: JSONObject? = null) = Api.http(method, "https://api.github.com$path",
+        mapOf("Authorization" to "Bearer $ghToken", "Accept" to "application/vnd.github+json", "Content-Type" to "application/json"), body?.toString())
+
+    private fun tools(): List<Tool> {
+        val t = mutableListOf<Tool>()
+        if (ghOn && ghToken.isNotBlank()) {
+            t += Tool("github_list_repos", "List the user's GitHub repositories.", emptyList(), false) {
+                val a = JSONArray(gh("GET", "/user/repos?per_page=50&sort=updated")); (0 until a.length()).joinToString("\n") { a.getJSONObject(it).getString("full_name") }
+            }
+            t += Tool("github_read_file", "Read a file or list a folder in a repo. repo is owner/name.", listOf("repo", "path"), false) {
+                val r = gh("GET", "/repos/${it.getString("repo")}/contents/${it.getString("path")}")
+                if (r.trimStart().startsWith("[")) JSONArray(r).let { a -> (0 until a.length()).joinToString("\n") { i -> a.getJSONObject(i).getString("name") } }
+                else String(Base64.decode(JSONObject(r).getString("content"), Base64.DEFAULT))
+            }
+            t += Tool("github_write_file", "Create or update a file in a repo with a commit.", listOf("repo", "path", "content", "message"), true) {
+                val url = "/repos/${it.getString("repo")}/contents/${it.getString("path")}"
+                val sha = runCatching { JSONObject(gh("GET", url)).getString("sha") }.getOrNull()
+                val b = JSONObject().put("message", it.getString("message")).put("content", Base64.encodeToString(it.getString("content").toByteArray(), Base64.NO_WRAP))
+                if (sha != null) b.put("sha", sha)
+                gh("PUT", url, b); "Committed ${it.getString("path")}"
+            }
+        }
+        if (folderOn && folder.isNotEmpty()) {
+            val dir = { DocumentFile.fromTreeUri(ctx, Uri.parse(folder))!! }
+            t += Tool("files_list", "List files in the folder the user shared.", emptyList(), false) { dir().listFiles().joinToString("\n") { f -> f.name.orEmpty() } }
+            t += Tool("files_read", "Read a text file from the shared folder.", listOf("name"), false) {
+                ctx.contentResolver.openInputStream(dir().findFile(it.getString("name"))!!.uri)!!.bufferedReader().use { r -> r.readText() }
+            }
+            t += Tool("files_write", "Create or overwrite a text file in the shared folder.", listOf("name", "content"), true) {
+                val n = it.getString("name"); val f = dir().findFile(n) ?: dir().createFile("application/octet-stream", n)!!
+                ctx.contentResolver.openOutputStream(f.uri, "wt")!!.use { o -> o.write(it.getString("content").toByteArray()) }; "Saved $n"
+            }
+        }
+        return t
+    }
+
     fun send(text: String) {
-        if (busy || text.isBlank()) return
-        msgs = msgs + Msg("user", text.trim())
-        if (key.isBlank()) { msgs = msgs + Msg("error", "Add your free OpenRouter API key in Settings."); return }
-        busy = true
-        val history = msgs; val m = model; val s = skills; val k = key
+        val q = text.trim()
+        if (busy || q.isEmpty()) return
+        when (q) {
+            "/clear" -> { msgs = emptyList(); save(); return }
+            "/help" -> { msgs = msgs + Msg("assistant", "Commands: /clear, /help\nMemory: notes the AI always sees.\nConnectors: let the AI read and write GitHub or a folder. Writes ask for your approval."); return }
+        }
+        msgs = msgs + Msg("user", q); busy = true
+        val hist = msgs; val k = keys.toMap(); val tl = tools()
+        val system = "You are CodeOrbit, a careful coding assistant. Be concise. Use tools only when needed." +
+            (if (memory.isNotBlank()) "\n\n# Memory\n$memory" else "") +
+            skills.filter { it.on }.joinToString("") { "\n\n## Skill: ${it.name}\n${it.body}" }.take(24000)
         viewModelScope.launch {
-            val reply = runCatching { withContext(Dispatchers.IO) { Api.chat(k, m, history, s) } }
-                .fold({ Msg("assistant", it) }, { Msg("error", it.message ?: "No connection. Try again.") })
-            msgs = msgs + reply
-            busy = false
-            save()
+            val r = runCatching { withContext(Dispatchers.IO) { Api.chat(k, hist, system, tl) { d -> runBlocking { approve(d) } } } }
+                .getOrElse { Msg("error", it.message ?: "No connection. Try again.") }
+            msgs = msgs + r; busy = false; save()
         }
     }
 }

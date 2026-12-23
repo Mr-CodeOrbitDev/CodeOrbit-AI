@@ -5,58 +5,87 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class Msg(val role: String, val text: String, val id: Long = System.nanoTime())
+data class Msg(val role: String, val text: String, val via: String = "", val id: Long = System.nanoTime())
 data class Skill(val name: String, val body: String, val on: Boolean = true)
-data class Model(val name: String, val id: String)
+data class Provider(val id: String, val label: String, val base: String, val keyUrl: String)
+class Tool(val name: String, val desc: String, val args: List<String>, val write: Boolean, val run: (JSONObject) -> String)
+class ApiErr(val code: Int, msg: String) : Exception(msg)
 
 object Api {
-    private const val BASE = "https://openrouter.ai/api/v1"
-    private val names = listOf("Nova", "Pulsar", "Comet", "Quasar", "Nebula", "Vega", "Lyra", "Titan", "Halo", "Zenith")
-    val auto = Model("Orbit Auto", "openrouter/free")
+    val providers = listOf(
+        Provider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "https://openrouter.ai/keys"),
+        Provider("groq", "Groq", "https://api.groq.com/openai/v1", "https://console.groq.com/keys"),
+        Provider("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "https://aistudio.google.com/apikey"),
+        Provider("cerebras", "Cerebras", "https://api.cerebras.ai/v1", "https://cloud.cerebras.ai")
+    )
+    private val picked = mutableMapOf<String, String>()
+    private val skip = Regex("whisper|embed|guard|tts|image|vision|audio|safety|aqa|veo|imagen", RegexOption.IGNORE_CASE)
+    private val like = Regex("flash|70b|gpt-oss|llama", RegexOption.IGNORE_CASE)
 
-    private fun call(path: String, key: String, body: JSONObject? = null): JSONObject {
-        val c = URL(BASE + path).openConnection() as HttpURLConnection
+    fun http(method: String, url: String, headers: Map<String, String>, body: String? = null): String {
+        val c = URL(url).openConnection() as HttpURLConnection
         try {
-            c.connectTimeout = 20000
-            c.readTimeout = 120000
-            if (key.isNotBlank()) c.setRequestProperty("Authorization", "Bearer $key")
-            if (body != null) {
-                c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/json")
-                c.outputStream.use { it.write(body.toString().toByteArray()) }
-            }
+            c.requestMethod = method; c.connectTimeout = 20000; c.readTimeout = 120000
+            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+            if (body != null) { c.doOutput = true; c.outputStream.use { it.write(body.toByteArray()) } }
             val code = c.responseCode
             val text = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
-            check(code < 400) {
-                when (code) {
-                    401 -> "Invalid API key. Check it in Settings."
-                    429 -> "Free limit reached. Wait a while, then try again."
-                    else -> "Request failed ($code). Try another model."
-                }
-            }
-            return JSONObject(text)
+            if (code >= 400) throw ApiErr(code, when (code) {
+                401, 403 -> "Invalid API key"; 429 -> "Free limit reached"; else -> "Request failed ($code)" })
+            return text
         } finally { c.disconnect() }
     }
 
-    /** Free models are fetched live, so the list never goes stale. */
-    fun models(): List<Model> {
-        val data = call("/models", "").getJSONArray("data")
-        val ids = (0 until data.length()).map { data.getJSONObject(it).getString("id") }
-            .filter { it.endsWith(":free") }.sorted()
-        return listOf(auto) + ids.mapIndexed { i, id ->
-            Model("Orbit " + names[i % names.size] + if (i >= names.size) " ${i / names.size + 1}" else "", id)
+    private fun call(p: Provider, key: String, path: String, body: JSONObject? = null) = JSONObject(
+        http(if (body == null) "GET" else "POST", p.base + path,
+            mapOf("Authorization" to "Bearer $key", "Content-Type" to "application/json"), body?.toString()))
+
+    private fun model(p: Provider, key: String): String =
+        if (p.id == "openrouter") "openrouter/free" else picked.getOrPut(p.id) {
+            val d = call(p, key, "/models").getJSONArray("data")
+            val ids = (0 until d.length()).map { d.getJSONObject(it).getString("id").removePrefix("models/") }.filter { !skip.containsMatchIn(it) }
+            ids.firstOrNull { like.containsMatchIn(it) } ?: ids.first()
         }
+
+    /** Tries each provider with a key in order. Limit, key or network errors move on to the next one. */
+    fun chat(keys: Map<String, String>, hist: List<Msg>, system: String, tools: List<Tool>, ask: (String) -> Boolean): Msg {
+        val ps = providers.filter { !keys[it.id].isNullOrBlank() }
+        if (ps.isEmpty()) error("Add at least one API key in Settings.")
+        var last = "No connection. Try again."
+        for (p in if (ps.size == 1) ps + ps else ps) {
+            try { return Msg("assistant", run(p, keys[p.id]!!, hist, system, tools, ask), p.label) }
+            catch (e: ApiErr) { last = "${p.label}: ${e.message}" }
+            catch (e: java.io.IOException) { last = "${p.label}: connection lost" }
+        }
+        error(last)
     }
 
-    fun chat(key: String, model: Model, history: List<Msg>, skills: List<Skill>): String {
-        var system = "You are ${model.name}, a careful coding assistant inside the CodeOrbit app."
-        val extra = skills.filter { it.on }.joinToString("\n\n") { "## Skill: ${it.name}\n${it.body}" }
-        if (extra.isNotEmpty()) system += "\nFollow these skills when relevant:\n" + extra.take(24000)
-        val arr = JSONArray().put(JSONObject().put("role", "system").put("content", system))
-        history.filter { it.role != "error" }.takeLast(20).forEach {
-            arr.put(JSONObject().put("role", it.role).put("content", it.text))
+    private fun run(p: Provider, key: String, hist: List<Msg>, system: String, tools: List<Tool>, ask: (String) -> Boolean): String {
+        val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system))
+        hist.filter { it.role != "error" }.takeLast(20).forEach { msgs.put(JSONObject().put("role", it.role).put("content", it.text)) }
+        val specs = JSONArray()
+        tools.forEach { t ->
+            val props = JSONObject(); t.args.forEach { props.put(it, JSONObject().put("type", "string")) }
+            specs.put(JSONObject().put("type", "function").put("function", JSONObject().put("name", t.name).put("description", t.desc)
+                .put("parameters", JSONObject().put("type", "object").put("properties", props).put("required", JSONArray(t.args)))))
         }
-        val res = call("/chat/completions", key, JSONObject().put("model", model.id).put("messages", arr))
-        return res.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+        repeat(6) {
+            val body = JSONObject().put("model", model(p, key)).put("messages", msgs)
+            if (tools.isNotEmpty()) body.put("tools", specs)
+            val m = try { call(p, key, "/chat/completions", body).getJSONArray("choices").getJSONObject(0).getJSONObject("message") }
+            catch (e: ApiErr) { if (e.code == 400 && tools.isNotEmpty()) return run(p, key, hist, system, emptyList(), ask) else throw e }
+            val calls = m.optJSONArray("tool_calls")
+            if (calls == null || calls.length() == 0) return m.optString("content")
+            msgs.put(m)
+            for (i in 0 until calls.length()) {
+                val c = calls.getJSONObject(i); val f = c.getJSONObject("function"); val t = tools.find { it.name == f.getString("name") }
+                val out = if (t == null) "Unknown tool" else try {
+                    val a = JSONObject(f.optString("arguments").ifBlank { "{}" })
+                    if (t.write && !ask("${t.name}\n${a.toString().take(400)}")) "Denied by the user." else t.run(a)
+                } catch (e: Exception) { "Error: ${e.message}" }
+                msgs.put(JSONObject().put("role", "tool").put("tool_call_id", c.getString("id")).put("content", out.take(12000)))
+            }
+        }
+        return "Stopped after too many tool steps."
     }
 }

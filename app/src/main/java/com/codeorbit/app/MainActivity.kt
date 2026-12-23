@@ -12,100 +12,79 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
-private val colors = darkColorScheme(
-    primary = Color(0xFF6FE7DD), onPrimary = Color(0xFF062B28), secondary = Color(0xFFFFC857),
-    background = Color(0xFF0B1230), surface = Color(0xFF101A3A), surfaceVariant = Color(0xFF1C2852)
-)
+private val accent = Color(0xFFD97757)
+private val colors = darkColorScheme(primary = accent, onPrimary = Color(0xFF1A1918), secondary = Color(0xFF6FE7DD),
+    background = Color(0xFF1A1918), surface = Color(0xFF1A1918), surfaceVariant = Color(0xFF2E2B29))
+private val mono = FontFamily.Monospace
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
-        enableEdgeToEdge()
-        setContent { MaterialTheme(colorScheme = colors) { App() } }
-    }
+    override fun onCreate(state: Bundle?) { super.onCreate(state); enableEdgeToEdge(); setContent { MaterialTheme(colorScheme = colors) { App() } } }
 }
 
 @Composable
 fun App(vm: ChatViewModel = viewModel()) {
     var tab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Chat" to Icons.Filled.Home, "Skills" to Icons.Filled.Build, "Settings" to Icons.Filled.Settings)
-    Scaffold(
-        modifier = Modifier.imePadding(),
-        topBar = { TopAppBar(title = { Text("CodeOrbit") }, navigationIcon = { Logo(44, false) }) },
-        bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { i, (label, icon) ->
-                    NavigationBarItem(tab == i, { tab = i }, { Icon(icon, null) }, label = { Text(label) })
-                }
-            }
-        }
+    val tabs = listOf("Chat" to Icons.Filled.Home, "Skills" to Icons.Filled.Build, "Memory" to Icons.Filled.Edit,
+        "Connect" to Icons.Filled.Share, "Settings" to Icons.Filled.Settings)
+    vm.ask?.let { d ->
+        AlertDialog({ vm.answer(false) }, title = { Text("Allow this action?") }, text = { Text(d, fontFamily = mono, fontSize = 13.sp) },
+            confirmButton = { TextButton({ vm.answer(true) }) { Text("Allow") } }, dismissButton = { TextButton({ vm.answer(false) }) { Text("Deny") } })
+    }
+    Scaffold(Modifier.imePadding(),
+        topBar = { TopAppBar(title = { Text("CodeOrbit", fontFamily = mono) }, navigationIcon = { Logo(40, false) }) },
+        bottomBar = { NavigationBar { tabs.forEachIndexed { i, (l, ic) -> NavigationBarItem(tab == i, { tab = i }, { Icon(ic, null) }, label = { Text(l, fontSize = 11.sp) }) } } }
     ) { pad ->
         Crossfade(tab, Modifier.padding(pad).fillMaxSize(), label = "tab") {
-            when (it) { 0 -> Chat(vm); 1 -> Skills(vm); else -> Settings(vm) }
+            when (it) { 0 -> Chat(vm); 1 -> Skills(vm); 2 -> Memory(vm); 3 -> Connect(vm); else -> Settings(vm) }
         }
     }
 }
 
 @Composable
 fun Logo(size: Int, spin: Boolean) {
-    val angle by rememberInfiniteTransition(label = "orbit").animateFloat(
-        0f, if (spin) 360f else 0f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "angle"
-    )
-    Image(painterResource(R.drawable.logo), "CodeOrbit", Modifier.size(size.dp).rotate(angle))
+    val a by rememberInfiniteTransition(label = "o").animateFloat(0f, if (spin) 360f else 0f, infiniteRepeatable(tween(1400, easing = LinearEasing)), label = "a")
+    Image(painterResource(R.drawable.logo), "CodeOrbit", Modifier.size(size.dp).rotate(a))
 }
 
 @Composable
 fun Chat(vm: ChatViewModel) {
     var input by remember { mutableStateOf("") }
-    var menu by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     LaunchedEffect(vm.msgs.size) { if (vm.msgs.isNotEmpty()) list.animateScrollToItem(vm.msgs.lastIndex) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        Box {
-            AssistChip({ menu = true }, { Text(vm.model.name) })
-            DropdownMenu(menu, { menu = false }) {
-                vm.models.forEach { m -> DropdownMenuItem({ Text(m.name) }, { vm.model = m; menu = false }) }
-            }
-        }
-        if (vm.msgs.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
-            Logo(160, false)
-            Text("What are we building today?", style = MaterialTheme.typography.titleLarge)
-        } else LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+        if (vm.msgs.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center) {
+            Logo(96, false)
+            Text("Welcome to CodeOrbit", fontFamily = mono, fontSize = 20.sp)
+            Text("\nTips\n› /help shows commands\n› Add keys in Settings (auto-switch on limits)\n› Connect GitHub or a folder in Connect\n› Keep notes in Memory", fontFamily = mono, fontSize = 13.sp, color = Color.Gray)
+        } else LazyColumn(Modifier.weight(1f), list, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             items(vm.msgs, key = { it.id }) { m ->
-                val mine = m.role == "user"
-                Box(Modifier.animateItem().fillMaxWidth(), if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-                    Surface(
-                        Modifier.fillMaxWidth(if (mine) 0.85f else 1f), RoundedCornerShape(16.dp),
-                        color = when (m.role) {
-                            "user" -> MaterialTheme.colorScheme.surfaceVariant
-                            "error" -> MaterialTheme.colorScheme.errorContainer
-                            else -> MaterialTheme.colorScheme.surface
-                        }
-                    ) { SelectionContainer { Text(m.text, Modifier.padding(14.dp)) } }
+                val (mark, col) = when (m.role) { "user" -> "›" to accent; "error" -> "!" to MaterialTheme.colorScheme.error; else -> "●" to Color(0xFFE8E3DD) }
+                Row(Modifier.animateItem().fillMaxWidth()) {
+                    Text(mark, color = col, fontFamily = mono, modifier = Modifier.width(22.dp))
+                    SelectionContainer { Text(m.text + if (m.via.isNotEmpty()) "\n\n· via ${m.via}" else "", fontFamily = mono, fontSize = 14.sp, color = if (m.role == "user") accent else Color.Unspecified) }
                 }
             }
         }
-        if (vm.busy) Logo(40, true)
+        if (vm.busy) Row(verticalAlignment = Alignment.CenterVertically) { Logo(32, true); Text(" Thinking...", fontFamily = mono, fontSize = 13.sp, color = Color.Gray) }
         Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("Ask anything") }, maxLines = 5)
-            IconButton({ vm.send(input); input = "" }, enabled = !vm.busy && input.isNotBlank()) {
-                Icon(Icons.AutoMirrored.Filled.Send, "Send")
-            }
+            OutlinedTextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("› Ask anything or type /help", fontFamily = mono) }, maxLines = 5, textStyle = androidx.compose.ui.text.TextStyle(fontFamily = mono))
+            IconButton({ vm.send(input); input = "" }, enabled = !vm.busy && input.isNotBlank()) { Icon(Icons.Filled.PlayArrow, "Send", tint = accent) }
         }
     }
 }
@@ -116,27 +95,52 @@ fun Skills(vm: ChatViewModel) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Button({ pick.launch(arrayOf("*/*")) }) { Text("Import skill file") }
         Text(vm.notice.ifEmpty { "Import .md or .txt files. Enabled skills guide every reply." })
-        LazyColumn {
-            items(vm.skills) { s ->
-                ListItem(
-                    headlineContent = { Text(s.name) },
-                    leadingContent = { Switch(s.on, { vm.toggle(s) }) },
-                    trailingContent = { IconButton({ vm.remove(s) }) { Icon(Icons.Filled.Delete, "Delete") } }
-                )
-            }
+        LazyColumn { items(vm.skills) { s -> ListItem({ Text(s.name) }, leadingContent = { Switch(s.on, { vm.toggle(s) }) }, trailingContent = { IconButton({ vm.remove(s) }) { Icon(Icons.Filled.Delete, "Delete") } }) } }
+    }
+}
+
+@Composable
+fun Memory(vm: ChatViewModel) {
+    var t by remember { mutableStateOf(vm.memory) }
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Memory: notes the AI sees in every chat (your name, stack, coding style).")
+        OutlinedTextField(t, { t = it; vm.setMemory(it) }, Modifier.fillMaxWidth().weight(1f), textStyle = androidx.compose.ui.text.TextStyle(fontFamily = mono))
+    }
+}
+
+@Composable
+fun Connect(vm: ChatViewModel) {
+    var tok by remember { mutableStateOf(vm.ghToken) }
+    val uri = LocalUriHandler.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { vm.setFolder(it) }
+    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Connectors let the AI read and write. Every write asks for your approval.")
+        Text("GitHub", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(tok, { tok = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Personal access token") }, visualTransformation = PasswordVisualTransformation())
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(vm.ghOn, { vm.setGh(tok, it) }); Spacer(Modifier.width(8.dp)); Text("Enabled")
+            Spacer(Modifier.weight(1f)); TextButton({ uri.openUri("https://github.com/settings/personal-access-tokens/new") }) { Text("Get token") }
         }
+        Text("Phone folder", style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button({ pick.launch(null) }) { Text(if (vm.folder.isEmpty()) "Choose folder" else "Change folder") }
+            Spacer(Modifier.width(12.dp)); Switch(vm.folderOn, { vm.toggleFolder() }, enabled = vm.folder.isNotEmpty())
+        }
+        Text("Models without tool support still chat normally, but cannot use connectors.", color = Color.Gray, fontSize = 12.sp)
     }
 }
 
 @Composable
 fun Settings(vm: ChatViewModel) {
-    var key by remember { mutableStateOf(vm.key) }
-    var saved by remember { mutableStateOf(false) }
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(key, { key = it; saved = false }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("OpenRouter API key") }, visualTransformation = PasswordVisualTransformation())
-        Button({ vm.updateKey(key); saved = true }) { Text(if (saved) "Saved" else "Save key") }
-        OutlinedButton({ vm.clear() }) { Text("Clear chat history") }
-        Text("Create a free key at openrouter.ai/keys. Models are provided through OpenRouter.")
+    val uri = LocalUriHandler.current
+    Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Providers are tried top to bottom. When one hits its free limit, CodeOrbit switches to the next.")
+        Api.providers.forEach { p ->
+            var k by remember { mutableStateOf(vm.keys[p.id].orEmpty()) }
+            OutlinedTextField(k, { k = it; vm.setKey(p.id, it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("${p.label} key") },
+                visualTransformation = PasswordVisualTransformation(), trailingIcon = { TextButton({ uri.openUri(p.keyUrl) }) { Text("Get key") } })
+        }
+        OutlinedButton({ vm.send("/clear") }) { Text("Clear chat history") }
+        Text("Keys stay on this device. Messages go to the providers you add.", color = Color.Gray, fontSize = 12.sp)
     }
 }
